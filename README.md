@@ -64,7 +64,25 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's feature: `@launched`, then `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `programs.stdout` and `programs.executed_lines`, separated by tabs.
+
+### Lines and variables
+
+The program sends `@line_started` with each line of `Main.re` as it starts, and `@variable_changed` with the line, the name and the value of each variable it sets.
+BuckleScript writes no source maps, so after the first build, `bin/trace-lines.js` adds tracer calls to the build's copy of `Main.re` and the copy is built again.
+It finds the statements in the syntax tree that `refmt --print ast` prints.
+It reads each variable's type from the first build's `lib/bs/Main.cmt` with the analysis tool of rescript-vscode 1.1.3, which the Dockerfile installs in `analysis/`, because the compiled JavaScript doesn't keep enough of a value's type to show it.
+The calls go on the lines they report, so every line keeps its number, and the world's `preprocess.js` runs on the traced copy.
+`bin/worlds-trace/` holds the tracer, which writes each event to the calls pipe at once, so the events stay in order with the world calls.
+
+- A line is sent before each statement, each `let` that computes a value, each function body, each `switch` case and each `if` branch. A `while` sends its line each time it checks its condition.
+- A statement on the same line as the one before it doesn't send the line again, so `turnLeft(); move();` is one line.
+- Parameters and the variables bound by a `switch` case are sent at the start of the body, with the line where they are written. A `for` loop's index is sent on the `for` line in each round.
+- A `let` sends its variables once they have their values, so `let total = walk(2);` sends `total` after `walk`'s lines.
+- `x := v` and `r.f = v` send the variable after the statement. A call that returns `unit`, such as `arr[0] = 5` or `Js.Dict.set(d, "k", 1)`, sends each local variable passed to it that can change in place (an array, a `ref`, a `Js.Dict`, a record with a mutable field) if its value has changed.
+- Values are shown as ReasonML writes them: `{x: 1, y: 6}`, `Rect(1, 6)`, `Some([1, 2])`, `[|5, 2|]`, `ref(3)`, `'z'` and `"hi"`. The types come from the analysis tool, and the records and variants from `Main.re`'s own declarations. A value whose type the tracer doesn't know, such as a `Belt.Map`, is shown from its JavaScript form. Functions aren't sent.
+- After 10,000 lines the program sends `@lines_stopped` and sends no more lines or variables.
+- If the traced copy doesn't compile, the build uses the code without tracer calls, and `bin/run-program.sh` leaves `programs.executed_lines` out of `@launched`.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

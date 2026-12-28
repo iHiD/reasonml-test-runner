@@ -20,7 +20,7 @@ if [ $# != 1 ]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
 fi
 
 root_dir=$(realpath "$(dirname "$0")/..")
@@ -50,22 +50,43 @@ if [ ${exit_code} -ne 0 ]; then
     exit ${exit_code}
 fi
 
+# The program reports each line as it runs, and each variable as it gets its value.
+# bin/trace-lines.js adds tracer calls to the copy of Main.re, and copies the tracer,
+# bin/worlds-trace/, into the folder. It reads the types of the variables from the
+# first build. The calls go on the lines they report, so every line of the code keeps
+# its number. If the traced copy doesn't compile, the code is built again without the
+# tracer, and bin/run-program.sh leaves programs.executed_lines out of the features it sends.
+trace() {
+    node "${root_dir}/bin/trace-lines.js" "${build_dir}" "${platform_dir}/refmt.exe" \
+        "${root_dir}/analysis/rescript-editor-analysis.exe" > /dev/null 2>&1
+}
+
 # ReasonML gives a function no way to learn the line it was called from.
 # A library that needs the line can put preprocess.js in the folder.
 # It gets the path of the copy of the code and the path of Main.re's syntax
-# tree, as `refmt --print ast` prints it, and changes the copy, and the program
-# is built again. The first build was of the code as it was written, so its
-# errors are the ones that were printed. If the changed copy doesn't compile,
-# the code as it was written is built again.
-if [ -f "${program_dir}/preprocess.js" ]; then
+# tree, as `refmt --print ast` prints it, and changes the copy. The first build
+# was of the code as it was written, so its errors are the ones that were printed.
+preprocess() {
+    [ -f "${program_dir}/preprocess.js" ] || return 0
     "${platform_dir}/refmt.exe" --print ast Main.re > Main.re.ast 2> /dev/null \
-        && node "${program_dir}/preprocess.js" "${build_dir}" "${build_dir}/Main.re.ast" >&2 \
-        && build
-    if [ ${exit_code} -ne 0 ]; then
-        cp "${program_dir}/Main.re" Main.re
-        build
-        [ ${exit_code} -ne 0 ] && print_errors
-    fi
-fi
+        && node "${program_dir}/preprocess.js" "${build_dir}" "${build_dir}/Main.re.ast" >&2
+}
 
+restore() {
+    cp "${program_dir}/Main.re" Main.re
+    find "${build_dir}" -maxdepth 1 -name 'WorldsTrace*' -delete
+}
+
+# The changed copy is built again. If it doesn't compile, the build tries the copy
+# without the tracer, and then the code as it was written.
+if trace && preprocess && build && [ ${exit_code} -eq 0 ]; then
+    exit 0
+fi
+restore
+if preprocess && build && [ ${exit_code} -eq 0 ]; then
+    exit 0
+fi
+restore
+build
+[ ${exit_code} -ne 0 ] && print_errors
 exit ${exit_code}
