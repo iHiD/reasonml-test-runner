@@ -14,7 +14,7 @@
 set -uo pipefail
 
 # bin/run-program.sh sends this line before the program starts.
-launched=$'@launched\tprograms.stdout\n'
+launched=$'@launched\tprograms.stdout\tprograms.structured_errors\n'
 exit_code=0
 
 function fail {
@@ -30,8 +30,12 @@ maze_dir="$(mktemp -d)"
 cp program-tests/maze/* "${maze_dir}"
 broken_dir="$(mktemp -d)"
 cp program-tests/does-not-compile/* "${broken_dir}"
+syntax_dir="$(mktemp -d)"
+cp program-tests/syntax-error/* "${syntax_dir}"
+crash_dir="$(mktemp -d)"
+cp program-tests/crashes/* "${crash_dir}"
 
-# Runs the built program, answers each call with the next argument (or "ok"
+# Runs the built program in program_dir, answers each call with the next argument (or "ok"
 # once they run out), and compares the calls, the output and the exit code.
 function check {
   local name="${1}" expected_calls="${2}" expected_output="${3}" expected_exit_code="${4}"
@@ -41,10 +45,12 @@ function check {
   mkfifo "${work_dir}/calls" "${work_dir}/replies"
 
   INTEROP_CALLS="${work_dir}/calls" INTEROP_REPLIES="${work_dir}/replies" \
-    bin/run-program.sh "${maze_dir}" > "${work_dir}/output" 2>&1 &
+    bin/run-program.sh "${program_dir}" > "${work_dir}/output" 2>&1 &
   local pid=$!
 
-  exec 3< "${work_dir}/calls" 4> "${work_dir}/replies"
+  # The replies pipe is opened for reading and writing, so the test doesn't wait
+  # for a program that never opens it.
+  exec 3< "${work_dir}/calls" 4<> "${work_dir}/replies"
   while IFS= read -r line <&3; do
     calls+="${line}"$'\n'
     [[ "${line}" == @* ]] && continue
@@ -57,7 +63,9 @@ function check {
   actual_exit_code=$?
   output="$(cat "${work_dir}/output")"
 
-  if [[ "${calls}" == "${expected_calls}" && "${output}" == "${expected_output}" && "${actual_exit_code}" == "${expected_exit_code}" ]]; then
+  # The expected output is a pattern, so a test can match the start of an error.
+  # shellcheck disable=SC2053
+  if [[ "${calls}" == "${expected_calls}" && "${output}" == ${expected_output} && "${actual_exit_code}" == "${expected_exit_code}" ]]; then
     echo "${name}: passed"
   else
     fail "${name}" \
@@ -78,6 +86,7 @@ fi
 
 # The runs below would fail if they built the program again.
 rm "${maze_dir}/Main.re"
+program_dir="${maze_dir}"
 
 check "calls carry their lines and replies reach the program" \
   "${launched}"$'program_started\t0\nmove\t3\ncan_move\t4\nturn_left\t5\n' "finished" 3 \
@@ -95,13 +104,42 @@ check "a done reply stops the program with exit code 0" \
   "${launched}"$'program_started\t0\nmove\t3\n' "" 0 \
   'ok' 'done'
 
-name="a compile error names its line and fails the build"
-build_output="$(bin/build-program.sh "${broken_dir}" 2>&1)"
-build_exit_code=$?
-if [[ "${build_exit_code}" != 0 && "${build_output}" == *"Main.re:3:"* ]]; then
-  echo "${name}: passed"
+# Builds a program that doesn't compile, and compares the events it sends.
+function check_build_errors {
+  local name="${1}" dir="${2}" expected="${3}" work_dir build_output build_exit_code events
+  work_dir="$(mktemp -d)"
+  mkfifo "${work_dir}/calls"
+  cat "${work_dir}/calls" > "${work_dir}/events" &
+  local reader=$!
+  # The test keeps the pipe open while the build runs, as the caller does, so the
+  # reader stops once the test closes it.
+  exec 5<> "${work_dir}/calls"
+  build_output="$(INTEROP_CALLS="${work_dir}/calls" bin/build-program.sh "${dir}" 2>&1)"
+  build_exit_code=$?
+  exec 5>&-
+  wait "${reader}"
+  events="$(cat "${work_dir}/events")"
+  if [[ "${build_exit_code}" != 0 && "${build_output}" == *"Main.re"* && "${events}" == "${expected}" ]]; then
+    echo "${name}: passed"
+  else
+    fail "${name}" "exit code: ${build_exit_code}" "output: ${build_output}" \
+      "events: expected $(printf '%q' "${expected}"), got $(printf '%q' "${events}")"
+  fi
+}
+
+check_build_errors "a compile error is sent with its line and columns" "${broken_dir}" \
+  "${launched%$'\n'}"$'\n@error_raised\tcompile\t3\t\tThis has type: string\\nSomewhere wanted: int\\n\\nYou can convert string to int with Belt.Int.fromString.\tfile\tMain.re\tstart_column\t18\tend_line\t3\tend_column\t23\traw\tWe\'ve found a bug for you!\\nMain.re:3:18-22\\n\\n1 \u2502 let steps = 2;\\n2 \u2502 \\n3 \u2502 let total: int = "two";\\n4 \u2502 \\n5 \u2502 Js.log(steps + total);\\n\\nThis has type: string\\nSomewhere wanted: int\\n\\nYou can convert string to int with Belt.Int.fromString.'
+
+check_build_errors "a syntax error is sent as the kind syntax" "${syntax_dir}" \
+  "${launched%$'\n'}"$'\n@error_raised\tsyntax\t2\t\tSyntax error\tfile\tMain.re\tstart_column\t14\tend_column\t15\traw\tFile "Main.re", line 2, characters 13-14:\\nError: Syntax error'
+
+# Without tracer calls in the compiled program, a runtime error has no line or frames.
+if bin/build-program.sh "${crash_dir}" > /dev/null 2>&1; then
+  program_dir="${crash_dir}"
+  check "an uncaught exception is sent as a runtime error" \
+    "${launched}"$'@error_raised\truntime\t\tFailure\tnth\traw\tFailure: nth\n' $'b\nUncaught*' 1
 else
-  fail "${name}" "exit code: ${build_exit_code}" "output: ${build_output}"
+  fail "an uncaught exception is sent as a runtime error" "the program didn't build"
 fi
 
 name="a program that wasn't built doesn't run"

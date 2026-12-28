@@ -25,7 +25,7 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\tprograms.stdout\n' >&9
+    printf '@launched\tprograms.stdout\tprograms.structured_errors\n' >&9
 fi
 
 root_dir=$(realpath "$(dirname "$0")/..")
@@ -38,4 +38,5 @@ if [ ! -f build/Main.bs.js ]; then
 fi
 
 # The compiled JavaScript loads the compiler's run-time library from the test runner's node_modules.
-NODE_PATH="${root_dir}/node_modules" exec node build/Main.bs.js
+# bin/worlds-errors.js sends an exception that nothing catches as @error_raised.
+NODE_PATH="${root_dir}/node_modules" exec node --require "${root_dir}/bin/worlds-errors.js" build/Main.bs.js

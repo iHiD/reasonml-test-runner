@@ -20,7 +20,7 @@ if [ $# != 1 ]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\tprograms.stdout\tprograms.structured_errors\n' > "${INTEROP_CALLS}"
 fi
 
 root_dir=$(realpath "$(dirname "$0")/..")
@@ -44,9 +44,18 @@ print_errors() {
     printf '%s\n' "${build_output}" | grep -v -e '^bsb: \[' -e '^Dependency Finished$' >&2
 }
 
+# bin/compile-errors.js sends the errors in Main.re as @error_raised events,
+# from the log that bsb writes.
+send_errors() {
+    if [ -n "${INTEROP_CALLS:-}" ]; then
+        node "${root_dir}/bin/compile-errors.js" "${build_dir}" 2> /dev/null
+    fi
+}
+
 build
 if [ ${exit_code} -ne 0 ]; then
     print_errors
+    send_errors
     exit ${exit_code}
 fi
 
@@ -64,7 +73,7 @@ if [ -f "${program_dir}/preprocess.js" ]; then
     if [ ${exit_code} -ne 0 ]; then
         cp "${program_dir}/Main.re" Main.re
         build
-        [ ${exit_code} -ne 0 ] && print_errors
+        if [ ${exit_code} -ne 0 ]; then print_errors; send_errors; fi
     fi
 fi
 

@@ -64,7 +64,28 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's feature: `@launched`, then `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `programs.stdout` and `programs.structured_errors`, separated by tabs.
+
+### Errors
+
+If `Main.re` doesn't compile, `bin/build-program.sh` sends each error in it as `@error_raised` on the calls pipe, after printing the compiler's output as before.
+BuckleScript has no JSON output for errors, so `bin/compile-errors.js` reads the log that `bsb` writes, `lib/bs/.compiler.log`.
+
+- A type error is in BuckleScript's form, `Main.re:3:18-22`, and is sent with the kind `compile`.
+  Its message is the text after the code around the line, such as `This has type: string` and `Somewhere wanted: int`.
+- A syntax error comes from Reason's parser in OCaml's form, `File "Main.re", line 2, characters 13-14:`, and is sent with the kind `syntax` and the text after `Error:` as its message.
+- Each error has `file`, `start_column`, `end_column` and `raw`, and a type error has `end_line`.
+  Columns count from 1, and `end_column` is the column after the error.
+  Errors have no type, because the compiler gives them no names or codes.
+- bsc stops at the first type error in a file, so a build sends one error.
+  Warnings aren't sent.
+
+`bin/run-program.sh` runs the program with `node --require bin/worlds-errors.js`, which sends an exception that nothing catches as `@error_raised` with the kind `runtime`, then exits with code 1.
+The type is the exception's name, such as `Failure`, `Not_found` or `Boom` for `exception Boom(string, int)` in `Main.re`, or the JavaScript error's name, such as `Error` for `Js.Exn.raiseError`.
+The message is the text of `Failure` and `Invalid_argument`, the exception with its arguments for the rest, such as `Boom("bad", 3)`, and nothing for an exception with no arguments.
+BuckleScript writes no source maps, so the lines of the JavaScript stack can't be mapped to `Main.re` on their own.
+If the compiled program has the line tracer's calls in it, each frame in `Main.bs.js` is mapped to the line of the nearest `WorldsTrace.line(N)` call above it, and the error is sent with that line and one `@error_frame_added` for each frame, innermost first.
+Without them, a runtime error has no line and no frames.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 
