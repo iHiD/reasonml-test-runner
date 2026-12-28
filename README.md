@@ -71,10 +71,14 @@ The program's output, error output and exit code are its own.
 If `Main.re` doesn't compile, `bin/build-program.sh` sends each error in it as `@error_raised` on the calls pipe, after printing the compiler's output as before.
 BuckleScript has no JSON output for errors, so `bin/compile-errors.js` reads the log that `bsb` writes, `lib/bs/.compiler.log`.
 
-- A type error is in BuckleScript's form, `Main.re:3:18-22`, and is sent with the kind `compile`. Its message is the text after the code around the line, such as `This has type: string` and `Somewhere wanted: int`.
+- A type error is in BuckleScript's form, `Main.re:3:18-22`, and is sent with the kind `compile`.
+  Its message is the text after the code around the line, such as `This has type: string` and `Somewhere wanted: int`.
 - A syntax error comes from Reason's parser in OCaml's form, `File "Main.re", line 2, characters 13-14:`, and is sent with the kind `syntax` and the text after `Error:` as its message.
-- Each error has `file`, `start_column`, `end_column` and `raw`, and a type error has `end_line`. Columns count from 1, and `end_column` is the column after the error. Errors have no type, because the compiler gives them no names or codes.
-- bsc stops at the first type error in a file, so a build sends one error. Warnings aren't sent.
+- Each error has `file`, `start_column`, `end_column` and `raw`, and a type error has `end_line`.
+  Columns count from 1, and `end_column` is the column after the error.
+  Errors have no type, because the compiler gives them no names or codes.
+- bsc stops at the first type error in a file, so a build sends one error.
+  Warnings aren't sent.
 
 `bin/run-program.sh` runs the program with `node --require bin/worlds-errors.js`, which sends an exception that nothing catches as `@error_raised` with the kind `runtime`, then exits with code 1.
 The type is the exception's name, such as `Failure`, `Not_found` or `Boom` for `exception Boom(string, int)` in `Main.re`, or the JavaScript error's name, such as `Error` for `Js.Exn.raiseError`.
