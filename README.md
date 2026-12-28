@@ -75,12 +75,18 @@ It reads each variable's type from the first build's `lib/bs/Main.cmt` with the 
 The calls go on the lines they report, so every line keeps its number, and the world's `preprocess.js` runs on the traced copy.
 `bin/worlds-trace/` holds the tracer, which writes each event to the calls pipe at once, so the events stay in order with the world calls.
 
-- A line is sent before each statement, each `let` that computes a value, each function body, each `switch` case and each `if` branch. A `while` sends its line each time it checks its condition.
+- A line is sent before each statement, each `let` that computes a value, each function body, each `switch` case and each `if` branch.
+  A `while` sends its line each time it checks its condition.
 - A statement on the same line as the one before it doesn't send the line again, so `turnLeft(); move();` is one line.
-- Parameters and the variables bound by a `switch` case are sent at the start of the body, with the line where they are written. A `for` loop's index is sent on the `for` line in each round.
+- Parameters and the variables bound by a `switch` case are sent at the start of the body, with the line where they are written.
+  A `for` loop's index is sent on the `for` line in each round.
 - A `let` sends its variables once they have their values, so `let total = walk(2);` sends `total` after `walk`'s lines.
-- `x := v` and `r.f = v` send the variable after the statement. A call that returns `unit`, such as `arr[0] = 5` or `Js.Dict.set(d, "k", 1)`, sends each local variable passed to it that can change in place (an array, a `ref`, a `Js.Dict`, a record with a mutable field) if its value has changed.
-- Values are shown as ReasonML writes them: `{x: 1, y: 6}`, `Rect(1, 6)`, `Some([1, 2])`, `[|5, 2|]`, `ref(3)`, `'z'` and `"hi"`. The types come from the analysis tool, and the records and variants from `Main.re`'s own declarations. A value whose type the tracer doesn't know, such as a `Belt.Map`, is shown from its JavaScript form. Functions aren't sent.
+- `x := v` and `r.f = v` send the variable after the statement.
+  A call that returns `unit`, such as `arr[0] = 5` or `Js.Dict.set(d, "k", 1)`, sends each local variable passed to it that can change in place (an array, a `ref`, a `Js.Dict`, a record with a mutable field) if its value has changed.
+- Values are shown as ReasonML writes them: `{x: 1, y: 6}`, `Rect(1, 6)`, `Some([1, 2])`, `[|5, 2|]`, `ref(3)`, `'z'` and `"hi"`.
+  The types come from the analysis tool, and the records and variants from `Main.re`'s own declarations.
+  A value whose type the tracer doesn't know, such as a `Belt.Map`, is shown from its JavaScript form.
+  Functions aren't sent.
 - After 10,000 lines the program sends `@lines_stopped` and sends no more lines or variables.
 - If the traced copy doesn't compile, the build uses the code without tracer calls, and `bin/run-program.sh` leaves `programs.executed_lines` out of `@launched`.
 
