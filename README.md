@@ -64,7 +64,22 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's feature: `@launched`, then `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `programs.stdout` and `programs.stdout_per_line`, separated by tabs.
+
+### Prints
+
+The program sends what it prints as `@stdout_written` with the line of the print, in place of writing it to stdout.
+After the first build, `bin/trace-prints.js` rewrites each print on line 7 of the build's copy of `Main.re` as `WorldsStdout.at(7, print_endline)`, and the copy is built again.
+It finds the prints in the syntax tree that `refmt --print ast` prints, so a name inside a string or a comment is left alone, and the world's `preprocess.js` runs on the rewritten copy.
+`bin/run-program.sh` loads `bin/worlds-stdout/WorldsStdout.js` before the program with `node --require`.
+It replaces `process.stdout.write`, which `print_endline`, `print_string`, `Printf.printf` and `Js.log` all write through, and writes each event to the calls pipe at once, so prints stay in order with the world calls.
+
+- The prints rewritten are `print_string`, `print_endline`, `print_int`, `print_float`, `print_char`, `print_bytes`, `print_newline`, `Printf.printf`, `Format.printf`, `Js.log` to `Js.log4`, `Js.logMany` and the same functions in `Js.Console`.
+- The line is fixed where the print is named, so a print passed as a value (`List.iter(print_endline, names)`) and a print after a call returns into its line (`print_endline(string_of_int(double(2)))`) both get the right line.
+- Everything one print writes is one event, so `Printf.printf("%d %s\n", 3, "c")` sends `3 c\n` once.
+- A print the rewrite didn't wrap, such as a print given another name with `let p = print_endline;`, is sent with no line.
+  If `Main.re` defines a name of its own that a print also has, that name isn't rewritten.
+- If the rewritten copy doesn't compile, the build uses the code as it was written, and `bin/run-program.sh` leaves `programs.stdout_per_line` out of `@launched`.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

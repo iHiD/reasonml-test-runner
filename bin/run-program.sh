@@ -21,11 +21,17 @@ if [ $# != 1 ]; then
     exit 1
 fi
 
+# The build leaves the prints' library in the folder if the changed copy compiled.
+features='programs.stdout'
+if [ -f "$1/build/WorldsStdout.js" ]; then
+    features+=$'\tprograms.stdout_per_line'
+fi
+
 # The program inherits this open end of the calls pipe, so a caller that reads
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\tprograms.stdout\n' >&9
+    printf '@launched\t%s\n' "${features}" >&9
 fi
 
 root_dir=$(realpath "$(dirname "$0")/..")
@@ -38,4 +44,8 @@ if [ ! -f build/Main.bs.js ]; then
 fi
 
 # The compiled JavaScript loads the compiler's run-time library from the test runner's node_modules.
+# WorldsStdout.js is loaded first, so it sends every print, including those the build didn't wrap.
+if [ -f build/WorldsStdout.js ]; then
+    NODE_PATH="${root_dir}/node_modules" exec node --require ./build/WorldsStdout.js build/Main.bs.js
+fi
 NODE_PATH="${root_dir}/node_modules" exec node build/Main.bs.js
