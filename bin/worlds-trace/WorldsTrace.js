@@ -280,7 +280,12 @@ function format(value, typeSource) {
 
 // --- The calls in the traced program.
 
+// The line that started last, which WorldsStdout.js gives a print the build didn't wrap.
+let currentLine = "";
+exports.currentLine = () => currentLine;
+
 exports.line = (line) => {
+  currentLine = line;
   if (stopped) return;
   if (lines === lineLimit) {
     send(["@lines_stopped", line]);
