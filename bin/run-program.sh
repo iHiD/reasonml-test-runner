@@ -21,10 +21,14 @@ if [ $# != 1 ]; then
     exit 1
 fi
 
-# The build leaves the tracer in the folder if the traced copy compiled.
+# The build leaves the tracer and the prints' library in the folder if the changed copy compiled.
 features='programs.stdout'
 if [ -f "$1/build/WorldsTrace.js" ]; then
     features+=$'\tprograms.executed_lines'
+fi
+features+=$'\tprograms.structured_errors'
+if [ -f "$1/build/WorldsStdout.js" ]; then
+    features+=$'\tprograms.stdout_per_line'
 fi
 
 # The program inherits this open end of the calls pipe, so a caller that reads
@@ -44,4 +48,10 @@ if [ ! -f build/Main.bs.js ]; then
 fi
 
 # The compiled JavaScript loads the compiler's run-time library from the test runner's node_modules.
-NODE_PATH="${root_dir}/node_modules" exec node build/Main.bs.js
+# bin/worlds-errors.js sends an exception that nothing catches as @error_raised.
+# WorldsStdout.js is loaded first, so it sends every print, including those the build didn't wrap.
+requires=(--require "${root_dir}/bin/worlds-errors.js")
+if [ -f build/WorldsStdout.js ]; then
+    requires+=(--require ./build/WorldsStdout.js)
+fi
+NODE_PATH="${root_dir}/node_modules" exec node "${requires[@]}" build/Main.bs.js

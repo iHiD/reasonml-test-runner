@@ -20,7 +20,7 @@ if [ $# != 1 ]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
+    printf '@launched\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\tprograms.stdout_per_line\n' > "${INTEROP_CALLS}"
 fi
 
 root_dir=$(realpath "$(dirname "$0")/..")
@@ -44,9 +44,18 @@ print_errors() {
     printf '%s\n' "${build_output}" | grep -v -e '^bsb: \[' -e '^Dependency Finished$' >&2
 }
 
+# bin/compile-errors.js sends the errors in Main.re as @error_raised events,
+# from the log that bsb writes.
+send_errors() {
+    if [ -n "${INTEROP_CALLS:-}" ]; then
+        node "${root_dir}/bin/compile-errors.js" "${build_dir}" 2> /dev/null
+    fi
+}
+
 build
 if [ ${exit_code} -ne 0 ]; then
     print_errors
+    send_errors
     exit ${exit_code}
 fi
 
@@ -59,6 +68,16 @@ fi
 trace() {
     node "${root_dir}/bin/trace-lines.js" "${build_dir}" "${platform_dir}/refmt.exe" \
         "${root_dir}/analysis/rescript-editor-analysis.exe" > /dev/null 2>&1
+}
+
+# The program sends what it prints with the line that printed it. bin/trace-prints.js
+# puts `WorldsStdout.at(<line>, ...)` around each print in the copy of Main.re, and
+# copies the prints' library, bin/worlds-stdout/, into the folder. It runs after the
+# tracer, on the traced copy. If the changed copy doesn't compile, the code is built
+# again without it, and bin/run-program.sh leaves programs.stdout_per_line out of the
+# features it sends.
+trace_prints() {
+    node "${root_dir}/bin/trace-prints.js" "${build_dir}" "${platform_dir}/refmt.exe" > /dev/null 2>&1
 }
 
 # ReasonML gives a function no way to learn the line it was called from.
@@ -74,19 +93,22 @@ preprocess() {
 
 restore() {
     cp "${program_dir}/Main.re" Main.re
-    find "${build_dir}" -maxdepth 1 -name 'WorldsTrace*' -delete
+    find "${build_dir}" -maxdepth 1 \( -name 'WorldsTrace*' -o -name 'WorldsStdout*' \) -delete
 }
 
 # The changed copy is built again. If it doesn't compile, the build tries the copy
-# without the tracer, and then the code as it was written.
-if trace && preprocess && build && [ ${exit_code} -eq 0 ]; then
+# with the prints' lines and no tracer, and then the code as it was written.
+if trace && trace_prints && preprocess && build && [ ${exit_code} -eq 0 ]; then
     exit 0
 fi
 restore
-if preprocess && build && [ ${exit_code} -eq 0 ]; then
+if trace_prints && preprocess && build && [ ${exit_code} -eq 0 ]; then
     exit 0
 fi
 restore
 build
-[ ${exit_code} -ne 0 ] && print_errors
+if [ ${exit_code} -ne 0 ]; then
+    print_errors
+    send_errors
+fi
 exit ${exit_code}

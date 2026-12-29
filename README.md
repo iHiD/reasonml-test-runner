@@ -64,7 +64,8 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `programs.stdout`, `programs.executed_lines`, `programs.structured_errors` and `programs.stdout_per_line`, separated by tabs.
+`programs.executed_lines` and `programs.stdout_per_line` are left out when the changed copy didn't compile.
 
 ### Lines and variables
 
@@ -89,6 +90,42 @@ The calls go on the lines they report, so every line keeps its number, and the w
   Functions aren't sent.
 - After 10,000 lines the program sends `@lines_stopped` and sends no more lines or variables.
 - If the traced copy doesn't compile, the build uses the code without tracer calls, and `bin/run-program.sh` leaves `programs.executed_lines` out of `@launched`.
+
+### Errors
+
+If `Main.re` doesn't compile, `bin/build-program.sh` sends each error in it as `@error_raised` on the calls pipe, after printing the compiler's output as before.
+BuckleScript has no JSON output for errors, so `bin/compile-errors.js` reads the log that `bsb` writes, `lib/bs/.compiler.log`.
+
+- A type error is in BuckleScript's form, `Main.re:3:18-22`, and is sent with the kind `compile`.
+  Its message is the text after the code around the line, such as `This has type: string` and `Somewhere wanted: int`.
+- A syntax error comes from Reason's parser in OCaml's form, `File "Main.re", line 2, characters 13-14:`, and is sent with the kind `syntax` and the text after `Error:` as its message.
+- Each error has `file`, `start_column`, `end_column` and `raw`, and a type error has `end_line`.
+  Columns count from 1, and `end_column` is the column after the error.
+  Errors have no type, because the compiler gives them no names or codes.
+- bsc stops at the first type error in a file, so a build sends one error.
+  Warnings aren't sent.
+
+`bin/run-program.sh` runs the program with `node --require bin/worlds-errors.js`, which sends an exception that nothing catches as `@error_raised` with the kind `runtime`, then exits with code 1.
+The type is the exception's name, such as `Failure`, `Not_found` or `Boom` for `exception Boom(string, int)` in `Main.re`, or the JavaScript error's name, such as `Error` for `Js.Exn.raiseError`.
+The message is the text of `Failure` and `Invalid_argument`, the exception with its arguments for the rest, such as `Boom("bad", 3)`, and nothing for an exception with no arguments.
+BuckleScript writes no source maps, so the lines of the JavaScript stack can't be mapped to `Main.re` on their own.
+If the compiled program has the line tracer's calls in it, each frame in `Main.bs.js` is mapped to the line of the nearest `WorldsTrace.line(N)` call above it, and the error is sent with that line and one `@error_frame_added` for each frame, innermost first.
+Without them, a runtime error has no line and no frames.
+
+### Prints
+
+The program sends what it prints as `@stdout_written` with the line of the print, in place of writing it to stdout.
+After the first build, `bin/trace-prints.js` rewrites each print on line 7 of the build's copy of `Main.re` as `WorldsStdout.at(7, print_endline)`, and the copy is built again.
+It finds the prints in the syntax tree that `refmt --print ast` prints, so a name inside a string or a comment is left alone, and the world's `preprocess.js` runs on the rewritten copy.
+`bin/run-program.sh` loads `bin/worlds-stdout/WorldsStdout.js` before the program with `node --require`.
+It replaces `process.stdout.write`, which `print_endline`, `print_string`, `Printf.printf` and `Js.log` all write through, and writes each event to the calls pipe at once, so prints stay in order with the world calls.
+
+- The prints rewritten are `print_string`, `print_endline`, `print_int`, `print_float`, `print_char`, `print_bytes`, `print_newline`, `Printf.printf`, `Format.printf`, `Js.log` to `Js.log4`, `Js.logMany` and the same functions in `Js.Console`.
+- The line is fixed where the print is named, so a print passed as a value (`List.iter(print_endline, names)`) and a print after a call returns into its line (`print_endline(string_of_int(double(2)))`) both get the right line.
+- Everything one print writes is one event, so `Printf.printf("%d %s\n", 3, "c")` sends `3 c\n` once.
+- A print the rewrite didn't wrap, such as a print given another name with `let p = print_endline;`, is sent with the line the tracer started last, or with no line if the traced copy didn't compile.
+  If `Main.re` defines a name of its own that a print also has, that name isn't rewritten.
+- If the rewritten copy doesn't compile, the build uses the code as it was written, and `bin/run-program.sh` leaves `programs.stdout_per_line` out of `@launched`.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 
